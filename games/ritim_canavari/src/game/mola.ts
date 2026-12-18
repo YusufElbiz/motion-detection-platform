@@ -44,7 +44,7 @@ export class BreakScreen {
     this.button('devam').onclick = () => this.resume();
     this.button('menu').onclick = () => { this.close(); this.timer.reset(); this.actions.onMenu(); };
     const row = document.createElement('div'); row.className = 'mola-ayar';
-    row.innerHTML = `<label>Mola aralığı<select id="mola-aralik"><option value="3">3 dakika</option><option value="5">5 dakika</option><option value="10">10 dakika</option><option value="0">Kapalı</option></select></label><label>Oturum sınırı<select id="mola-sinir"><option value="8">8 dakika</option><option value="12">12 dakika</option><option value="20">20 dakika</option><option value="0">Kapalı</option></select></label>`;
+    row.innerHTML = `<label>Mola aralığı<select id="mola-aralik"><option value="1">1 dakika (deneme)</option><option value="3">3 dakika</option><option value="5">5 dakika</option><option value="10">10 dakika</option><option value="0">Kapalı</option></select></label><label>Oturum sınırı<select id="mola-sinir"><option value="8">8 dakika</option><option value="12">12 dakika</option><option value="20">20 dakika</option><option value="0">Kapalı</option></select></label>`;
     settingsHost.append(row);
     this.bind(row, 'mola-aralik', 'breakMinutes'); this.bind(row, 'mola-sinir', 'limitMinutes');
   }
