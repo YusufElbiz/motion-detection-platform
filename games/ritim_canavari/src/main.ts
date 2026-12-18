@@ -7,6 +7,8 @@ import {renderKid,preloadSprites,spritesReady} from './game/characters';
 import {characterCue} from './game/presentation';
 import {SpriteInspector} from './ui/SpriteInspector';
 import {BeatAudio} from './game/audio';
+import {BreakScreen} from './game/mola';
+import {PoseFilter} from './vision/oneEuro';
 
 const $ = (id: string) => document.getElementById(id)!;
 const game = new RhythmGame();
@@ -14,6 +16,10 @@ const sound = new BeatAudio();
 const video = $('webcam') as HTMLVideoElement;
 const STORAGE_KEY = 'ritim-canavari-progress-v2';
 const hints=new Map<number,{key:string;at:number}>();
+const filters=[new PoseFilter(),new PoseFilter(),new PoseFilter()];
+// Oyun saati molada durur; süreler ve ritim kaldığı yerden sürer.
+let stoppedMs=0,stoppedAt:number|null=null,lastLoop=0;
+const gameNow=()=>(stoppedAt??performance.now())-stoppedMs;
 let mirrorTeaching=true;
 try{mirrorTeaching=localStorage.getItem('ritim-teaching-direction')!=='front';}catch{}
 const inspector=new SpriteInspector(()=>mirrorTeaching,mirror=>{mirrorTeaching=mirror;try{localStorage.setItem('ritim-teaching-direction',mirror?'mirror':'front');}catch{}});
@@ -104,6 +110,7 @@ function stopCamera() {
   livePoses = [];
   bodies = [];
   centers = [];
+  filters.forEach((f) => f.reset());
   syncSetup();
 }
 
@@ -143,14 +150,16 @@ function posePacket(packet: PosePacket) {
   const assigned = assignPeople(packet.poses, count, centers);
   const aspect = video.videoHeight ? video.videoWidth / video.videoHeight : 16 / 9;
   livePoses = assigned;
-  bodies = assigned.map((p) => toBody(p, aspect));
+  bodies = assigned.map((p, i) => toBody(filters[i].update(p, packet.timestamp), aspect));
   centers = bodies.map((b, i) => b?.centerX ?? centers[i] ?? null);
   $('tracker-health').textContent = `● ${bodies.filter((b) => b?.visible).length}/${count} oyuncu görüldü · ${Math.round(packet.inferenceMs)} ms`;
 }
 
 function start(mode: 'webcam' | 'test') {
   if(!spritesReady()){showMessage('Karakter animasyonlarının yüklenmesini bekle.');return;}
-  const now = performance.now();
+  stoppedMs = 0; stoppedAt = null;
+  mola.close();
+  const now = gameNow();
   game.start(count, now, mode);
   if (mode === 'webcam') applySavedProgress();
   lastFeedback = [];
@@ -163,9 +172,9 @@ function start(mode: 'webcam' | 'test') {
   $('player-grid').className = 'player-grid players-' + count;
   $('rule-show').textContent = 'İLK BİTİREN KAZANIR';
   $('player-grid').innerHTML = game.players.map((p) => laneHTML(p)).join('');
-  document.querySelectorAll<HTMLButtonElement>('.hint-button').forEach((b) => b.addEventListener('click', () => {const id=Number(b.dataset.player),p=game.players[id];game.setHint(id);hints.set(id,{key:`${p.stage}:${p.step}`,at:performance.now()});}));
-  document.querySelectorAll<HTMLButtonElement>('.replay-button').forEach((b) => b.addEventListener('click', () => game.replay(game.players[Number(b.dataset.player)], performance.now())));
-  document.querySelectorAll<HTMLButtonElement>('.manual-button').forEach((b) => b.addEventListener('click', () => game.debugAdvance(Number(b.dataset.player), performance.now())));
+  document.querySelectorAll<HTMLButtonElement>('.hint-button').forEach((b) => b.addEventListener('click', () => {const id=Number(b.dataset.player),p=game.players[id];game.setHint(id);hints.set(id,{key:`${p.stage}:${p.step}`,at:gameNow()});}));
+  document.querySelectorAll<HTMLButtonElement>('.replay-button').forEach((b) => b.addEventListener('click', () => game.replay(game.players[Number(b.dataset.player)], gameNow())));
+  document.querySelectorAll<HTMLButtonElement>('.manual-button').forEach((b) => b.addEventListener('click', () => game.debugAdvance(Number(b.dataset.player), gameNow())));
   if (mode === 'test') {
     $('tracker-health').textContent='Kamerasız arayüz testi · hareket algılama kapalı';
     const flag = document.createElement('span');
@@ -335,9 +344,17 @@ function showFinish() {
   saveProgress();
 }
 
-function loop(now: number) {
-  inspector.tick(now);
-  if (game.active && !$('game').classList.contains('hidden')) {
+function loop(real: number) {
+  inspector.tick(real);
+  const seconds = (real - lastLoop) / 1000;
+  lastLoop = real;
+  const playing = game.active && !$('game').classList.contains('hidden');
+  // Doğru poz tutulurken mola açılmaz.
+  if (playing && game.winner === null && !document.hidden && mola.tick(seconds, game.players.every((p) => p.matchedAt === null))) stoppedAt = real;
+  const now = playing ? real - stoppedMs : real;
+  if (playing && mola.open) {
+    // Molada oyun durur; kamera açık kalır.
+  } else if (playing) {
     game.tick(now, bodies);
     const advanced = Math.max(0, ...game.players.map((p) => Math.min(9, p.stage)));
     const bpm = CHAPTERS[advanced].tempo;
@@ -377,7 +394,20 @@ function loop(now: number) {
   requestAnimationFrame(loop);
 }
 
+const mola = new BreakScreen($('game'), document.querySelector<HTMLElement>('.setup-footer')!.parentElement!, {
+  onContinue() {
+    if (stoppedAt !== null) stoppedMs += performance.now() - stoppedAt;
+    stoppedAt = null;
+    // Moladan sonra diziyi hatırlamak zor olur: kaldığı adım korunarak yeniden gösterilir.
+    for (const p of game.players) if (p.phase === 'play') { game.replay(p, gameNow()); p.feedback = 'Mola bitti! Ritmi yeniden izle.'; }
+  },
+  onMenu: returnMenu,
+});
+
 function returnMenu() {
+  mola.close();
+  mola.timer.reset();
+  stoppedMs = 0; stoppedAt = null;
   game.active = false;
   $('game').classList.add('hidden');
   $('welcome').classList.remove('hidden');

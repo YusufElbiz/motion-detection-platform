@@ -1,14 +1,16 @@
 import './style.css';
 import {CameraTracker} from './vision/camera';
 import type {Landmark,PosePacket} from './vision/types';
-import {distribute,scorePose,smoothPose,type MatchResult} from './game/matcher';
+import {distribute,scorePose,type MatchResult} from './game/matcher';
+import {PoseFilter} from './vision/oneEuro';
+import {BreakScreen} from './game/mola';
 import {GameEngine,type Mode} from './game/engine';
 import {renderWall,renderCamera} from './game/render';
 const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
 const engine=new GameEngine();
 const video=$<HTMLVideoElement>('webcam'),wall=$<HTMLCanvasElement>('wall'),cameraCanvas=$<HTMLCanvasElement>('pose-preview');
 let connected=false,starting=false,playing=false,muted=true;
-let tracked:(Landmark[]|null)[]=[null,null];let smoothed:(Landmark[]|null)[]=[null,null];
+let tracked:(Landmark[]|null)[]=[null,null];const filters=[new PoseFilter(),new PoseFilter()];
 let lastFps=0,frames=0,renderFps=0;
 let lastStage=engine.stage;
 let mode:Mode='solo';
@@ -37,7 +39,7 @@ async function activateCamera(){
   finally{starting=false;$<HTMLButtonElement>('camera-btn').disabled=false;setCamUI(connected)}
 }
 let activeTracker:CameraTracker|null=null;
-function stopActive(){activeTracker?.stop();activeTracker=null;connected=false;tracked=[null,null];smoothed=[null,null];setCamUI(false);}
+function stopActive(){activeTracker?.stop();activeTracker=null;connected=false;tracked=[null,null];filters.forEach(f=>f.reset());setCamUI(false);}
 // Swap the active camera tracker, ensuring device tracks are closed after model changes.
 function handlePose(packet:PosePacket){
   if(!connected)return;
@@ -50,12 +52,12 @@ function handlePose(packet:PosePacket){
   const count=mode==='duo'?2:1;
   for(let i=0;i<count;i++){
     const pose=tracked[i];
-    smoothed[i]=pose?smoothPose(smoothed[i],pose):null;
-    const match=scorePose(smoothed[i],targets[i],ratio,precision,difficulty);
-    if(playing&&engine.stage!=='complete')engine.updatePlayer(i as 0|1,match,t);
+    // Kamera karesinin zamanı kullanılır; işlem süresindeki oynama filtreyi etkilemez.
+    const match=scorePose(filters[i].update(pose,packet.timestamp),targets[i],ratio,precision,difficulty);
+    if(playing&&!mola.open&&engine.stage!=='complete')engine.updatePlayer(i as 0|1,match,t);
     else {engine.players[i].match=match;engine.players[i].holdMs=0;engine.players[i].ready=false;}
   }
-  if(mode==='solo'){engine.players[1].match=null;smoothed[1]=null;}
+  if(mode==='solo'){engine.players[1].match=null;filters[1].reset();}
 
   $('fps').textContent=`${Math.round(packet.inferenceMs)}ms İŞLEM`;
 }
@@ -82,11 +84,12 @@ $('demo-btn').addEventListener('click',()=>{
   $('camera-message').classList.remove('error');
   $('demo-controls').hidden=false;
 });
-$('home').addEventListener('click',event=>{event.preventDefault();stopActive();engine.reset();playing=false;$('overlay').classList.remove('hidden');$('demo-controls').hidden=true});
+$('home').addEventListener('click',event=>{event.preventDefault();mola.close();mola.timer.reset();stopActive();engine.reset();playing=false;$('overlay').classList.remove('hidden');$('demo-controls').hidden=true});
 $('audio').addEventListener('click',()=>{muted=!muted;$('audio').textContent=muted?'♫':'♪';$('audio').classList.toggle('enabled',!muted);if(!muted)beep(900)});
 // The model must be recreated on mode changes: MediaPipe's numPoses is immutable.
 function chooseMode(next:Mode,closeOverlay=false){
   if(starting)return;
+  mola.close();mola.timer.reset();
   stopActive();playing=false;engine.selectMode(next);mode=next;lastStage=engine.stage;
   $('reset-btn').hidden=true;$('start-btn').textContent='OYUNU BAŞLAT';
   $('demo-controls').hidden=true;
@@ -136,8 +139,15 @@ $('demo-p2').addEventListener('click',()=>demoPass(1));
 
 function demoPass(player:0|1){if(!engine.demo||!playing)return;const s=engine.players[player];s.match={score:1,accepted:true,visible:true,message:'DEMO BAŞARILI',worst:'',maxError:0,jointFeedback:{},segmentFeedback:[],highlights:[]};s.holdMs=900;s.ready=true;s.updatedAt=performance.now();}
 window.addEventListener('keydown',event=>{if(!engine.demo||!playing)return;if(event.key==='1')demoPass(0);if(event.key==='2'&&mode==='duo')demoPass(1);});
+function quitToStart(){engine.reset();playing=false;mola.timer.reset();$('reset-btn').hidden=true;$('start-btn').textContent='OYUNU BAŞLAT';}
+const mola=new BreakScreen(arenaPanel,document.querySelector<HTMLElement>('.control-panel')!,{onContinue(){},onMenu:quitToStart});
+let lastDraw=0;
 function drawFrame(timestamp:number){
-  engine.tick(timestamp);
+  // Mola yalnızca duvar yeni yola çıkmışken ya da çarpma anında başlar; poz tutarken bölünmez.
+  if(playing&&engine.stage!=='idle'&&engine.stage!=='complete'&&!document.hidden)
+    mola.tick((timestamp-lastDraw)/1000,engine.stage==='bounce'||(engine.stage==='approach'&&engine.progress<.2));
+  lastDraw=timestamp;
+  if(!mola.open)engine.tick(timestamp);
   const s=engine.snapshot();
   renderWall(wall,s,timestamp);
   renderCamera(cameraCanvas,video,tracked,s.players.map(p=>p.ready),s.players.map(p=>p.match as MatchResult|null),timestamp);
