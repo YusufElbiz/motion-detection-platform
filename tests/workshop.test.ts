@@ -115,3 +115,14 @@ test('in the paint step a thumb + index pinch picks paint up and opening drops i
   frames(620,360,false,6);
   assert.deepEqual(kinds,['color','painted']);assert.equal(world.paint.get(2),paintColors[1].value);
 });
+test('a placed material always fills its own pictured slot, whichever one comes first',()=>{
+  for(const recipe of recipes)for(const order of [[0,1],[1,0]]){
+    const world=new WorkshopWorld(regionAt);world.start([recipe],()=>0);
+    for(const index of order){
+      const item=world.items.find(i=>i.wasteId===recipe.items[index])!;
+      assert.equal(carryTo(world,item.id,640,480)?.kind,'placed');
+      assert.deepEqual([item.x,item.y],[workshopLayout.slots[index].x,workshopLayout.slots[index].y],`${recipe.id}: ${item.wasteId}`);
+    }
+    assert.equal(world.phase,'combine');
+  }
+});

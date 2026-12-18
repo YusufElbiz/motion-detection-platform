@@ -119,8 +119,8 @@ export class WorkshopWorld implements MotionWorld {
       this.carries.delete(id);
       if(!this.overTable(item)){item.x=item.home.x;item.y=item.home.y;return {kind:'returned',item};}
       if(!item.needed){item.x=item.home.x;item.y=item.home.y;return {kind:'wrong',item};}
-      const used=new Set(this.items.filter(i=>i.placed).map(i=>i.x));
-      const slot=workshopLayout.slots.find(s=>!used.has(s.x))!;
+      // Each slot shows a picture of one material; fill the matching one.
+      const slot=workshopLayout.slots[this.recipe.items.indexOf(item.wasteId)];
       item.placed=true;item.x=slot.x;item.y=slot.y;
       const remaining=this.items.filter(i=>i.needed&&!i.placed).length;
       if(!remaining){this.cancelAll();this.phase='combine';}
