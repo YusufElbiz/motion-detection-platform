@@ -18,6 +18,7 @@ import {WorkshopScene} from './workshop/scene.ts';
 import type {GrabMethod} from './motion/config.ts';
 import type {TrackingEngine} from './tracking/types.ts';
 import {mountTrackingDiagnostics} from './tracking/diagnostics.ts';
+import {BreakScreen} from './mola.ts';
 import './motion/style.css';
 
 export function mountGameScene(){
@@ -208,6 +209,7 @@ export function mountGameScene(){
     calibration.start();showSetup();
   }
   function returnToMenu(){
+    mola.close();mola.timer.reset();
     handsReady.reset();introducing=false;tutorialMascot.hide();resultAdvanceAt=0;nextLevel='sorting';leaveWorkshop();
     audio.stopMusic();
     mascotDirector.stop();
@@ -222,7 +224,10 @@ export function mountGameScene(){
     element<HTMLButtonElement>('recalibrate').disabled=mode!=='hand';
     element<HTMLButtonElement>('start').textContent=mode==='mouse'?'Oyuna Başla ▶':'Ellerimle Başla ✋';
   }
+  // Öğretmen ayarları panelinde süreler; mola kendi ekranını gösterir, oyunu normal duraklatma durdurur.
+  const mola=new BreakScreen(game,settings,{onContinue(){void setPaused(false);},onMenu:returnToMenu});
   async function setPaused(value:boolean){
+    if(!value)mola.close();
     if((!running||state.complete)&&!workshopActive)return;
     if(value){audio.pauseMusic();mascot.stop();workshop.pauseVoice();companion.hidden=true;paused=true;interaction.disable();motion.disable();session.suspended=true;element('paused').hidden=false;render();renderCursors();return;}
     if(mode==='hand'&&!session.active){
@@ -332,6 +337,10 @@ export function mountGameScene(){
     if(introducing&&!document.hidden){introSeconds+=Math.max(0,Math.min(dt,.05));if(introSeconds>=introLimit)finishInstructions();}
     if(running&&!paused&&!state.complete){activeSeconds+=Math.max(0,Math.min(dt,.05));motion.tick(now);advance(state,dt,difficulty,interaction.heldIds);mascotDirector.tick(dt,state.objects);render();}
     if(workshopActive&&!paused){motion.tick(now);workshop.tick(now,mode==='hand'?motion.cursors:[]);}
+    // Elde nesne varken mola açılmaz; çocuk önce bırakır.
+    if((workshopActive||running&&!state.complete)&&!paused&&!document.hidden&&mola.tick(dt,mode==='mouse'?!interaction.heldIds.size:!motion.carryingHandIds.length)){
+      void setPaused(true);element('paused').hidden=true;
+    }
     if(resultAdvanceAt&&now>=resultAdvanceAt&&!element('result').hidden)enterWorkshop();
     renderCursors();
     if(now>messageUntil)element('feedback').classList.remove('visible');
